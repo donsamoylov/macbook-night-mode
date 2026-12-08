@@ -6,10 +6,25 @@ import Foundation
 final class Screen {
     // Нижний шаг клавиш яркости, 1/16. По таблице панели это 1 нит, а 0 — подсветка выключена совсем.
     static let minimum: Float = 1.0 / 16
-    private static let epsilon: Float = 0.002
+    static let epsilon: Float = 0.002
+    static let keyStep: Float = 1.0 / 16
+    static let fineStep: Float = 1.0 / 64
+    // Сдвиг, который считаем ручным: половина шага клавиш 1/16. Автояркость, пока держим минимум,
+    // сдвигает на сотые доли, ее возвращаем. Мелкий шаг с Option и Shift, 1/64, тоже вернется.
+    static let handStep: Float = 1.0 / 32
 
     private typealias Get = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
     private typealias Set = @convention(c) (CGDirectDisplayID, Float) -> Int32
+
+    private static let glideSeconds = 0.12
+
+    // Цель плавного хода, пока он идет.
+    private(set) var glideTarget: Float?
+    // Где яркость сейчас, пока идет ход: бегунок идет вместе с ней.
+    var onGlide: ((Float) -> Void)?
+    private var glideTimer: Timer?
+    private var written: Float = 0
+    private var writtenAt = Date.distantPast
 
     private let get: Get
     private let set: Set
@@ -29,6 +44,8 @@ final class Screen {
         return Array(ids.prefix(Int(count)))
     }
 
+    var hasBuiltIn: Bool { builtIn != nil }
+
     private var builtIn: CGDirectDisplayID? { displays.first { CGDisplayIsBuiltin($0) != 0 } }
 
     var brightness: Float? {
@@ -37,9 +54,44 @@ final class Screen {
         return get(id, &value) == 0 ? value : nil
     }
 
-    var isHeldAtMinimum: Bool { abs((brightness ?? 1) - Screen.minimum) <= Screen.epsilon }
+    // Прочитанное сразу после записи может отставать, поэтому недолго верим записанному.
+    var current: Float? {
+        if hasBuiltIn, glideTarget != nil || Date().timeIntervalSince(writtenAt) < 0.3 { return written }
+        return brightness
+    }
 
     func setBrightness(_ value: Float) {
+        stopGlide()
+        write(value)
+    }
+
+    // Шаг клавиши: плавно, как это делает система. Новый шаг идет от того места, где сейчас яркость.
+    func glide(to target: Float) {
+        guard let from = current else { return }
+        stopGlide()
+        glideTarget = target
+        let start = Date()
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let progress = Float(min(Date().timeIntervalSince(start) / Screen.glideSeconds, 1))
+            let value = from + (target - from) * progress
+            self.write(value)
+            if progress == 1 { self.stopGlide() }
+            self.onGlide?(value)
+        }
+        RunLoop.main.add(t, forMode: .common)
+        glideTimer = t
+    }
+
+    private func stopGlide() {
+        glideTimer?.invalidate()
+        glideTimer = nil
+        glideTarget = nil
+    }
+
+    private func write(_ value: Float) {
+        written = value
+        writtenAt = Date()
         if let id = builtIn { _ = set(id, value) }
     }
 

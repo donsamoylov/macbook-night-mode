@@ -26,6 +26,8 @@ final class Backlight {
     private let selIdleDimTime = NSSelectorFromString("idleDimTimeForKeyboard:")
     private let selAutoEnabled = NSSelectorFromString("isAutoBrightnessEnabledForKeyboard:")
     private let selEnableAuto = NSSelectorFromString("enableAutoBrightness:forKeyboard:")
+    private let selIdleSuspended = NSSelectorFromString("isIdleDimmingSuspendedOnKeyboard:")
+    private let selSuspendIdle = NSSelectorFromString("suspendIdleDimming:forKeyboard:")
 
     init?() {
         guard dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_NOW) != nil,
@@ -75,15 +77,16 @@ final class Backlight {
         return high
     }
 
+    // Через сколько секунд простоя гасить подсветку, как в настройках macOS. nil — не гасить.
+    var idleDimSeconds: Double? {
+        let seconds = getIdleDimTime(client, selIdleDimTime, keyboard)
+        return seconds > 0 && seconds.isFinite ? seconds : nil
+    }
+
     // Система гасит подсветку по простою и на это время игнорирует команды.
     var isIdleDimmed: Bool {
-        let hid = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
-        defer { IOObjectRelease(hid) }
-        guard hid != 0,
-              let ns = IORegistryEntryCreateCFProperty(hid, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?
-                .takeRetainedValue() as? NSNumber else { return false }
-        let dimAfter = getIdleDimTime(client, selIdleDimTime, keyboard)
-        return dimAfter > 0 && ns.doubleValue / 1e9 >= dimAfter - 1
+        guard let idle = UserInput.idleSeconds, let dimAfter = idleDimSeconds else { return false }
+        return idle >= dimAfter - 1
     }
 
     var isLidClosed: Bool {
@@ -93,14 +96,26 @@ final class Backlight {
 
     // Подстройка по освещению выглядит как ручная правка и сбивает удержание, на это время она на паузе.
     var isAutoBrightnessEnabled: Bool {
-        get {
-            guard client.responds(to: selAutoEnabled) else { return false }
-            return unsafeBitCast(client.method(for: selAutoEnabled), to: GetB.self)(client, selAutoEnabled, keyboard)
-        }
-        set {
-            guard client.responds(to: selEnableAuto) else { return }
-            _ = unsafeBitCast(client.method(for: selEnableAuto), to: SetB.self)(client, selEnableAuto, newValue, keyboard)
-        }
+        get { flag(selAutoEnabled) }
+        set { setFlag(selEnableAuto, newValue) }
+    }
+
+    // Гашение по простою, флаг общий для всей системы. На время удержания его отключаем, см. KeyboardHold.
+    var isIdleDimmingSuspended: Bool {
+        get { flag(selIdleSuspended) }
+        set { setFlag(selSuspendIdle, newValue) }
+    }
+
+    var canSuspendIdleDimming: Bool { client.responds(to: selIdleSuspended) && client.responds(to: selSuspendIdle) }
+
+    private func flag(_ sel: Selector) -> Bool {
+        guard client.responds(to: sel) else { return false }
+        return unsafeBitCast(client.method(for: sel), to: GetB.self)(client, sel, keyboard)
+    }
+
+    private func setFlag(_ sel: Selector, _ value: Bool) {
+        guard client.responds(to: sel) else { return }
+        _ = unsafeBitCast(client.method(for: sel), to: SetB.self)(client, sel, value, keyboard)
     }
 
     private func property(_ key: String) -> Any? {

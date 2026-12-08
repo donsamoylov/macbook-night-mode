@@ -32,9 +32,10 @@ At night the lowest brightness on a MacBook is still too bright. One more press 
 - **Dim the screen below minimum brightness.** Down to −80% from the system minimum, with the backlight still on.
 - **Dim the keyboard backlight below the lowest setting.** Down to −90%, held steady at the level you pick.
 - **One big on/off button.** Click the moon icon in the menu bar to open the panel.
-- **Your levels are saved.** Slider positions survive restarts.
+- **Starts at your levels.** Turning the mode on goes to −50% for the screen and −90% for the keyboard. Drag the markers under the sliders to change those levels.
 - **Everything comes back.** Turning the mode off restores your previous screen and keyboard brightness and automatic keyboard brightness.
-- **A way out in the dark.** Can't see the screen? Press the brightness up key (F2) and the mode turns off.
+- **One continuous brightness range.** While the mode is on, the brightness keys carry on below the system minimum instead of switching the screen off, and back up past it. This needs Accessibility access, which the panel asks for.
+- **Runs on a schedule.** Turns itself off at 8:00, and can turn itself on in the evening. Set the times in the panel, or switch either one to manual.
 - **Always there.** Starts at login, lives in the menu bar, no Dock icon.
 - **Nothing leaves your Mac.** No network code, no account, no analytics.
 
@@ -74,13 +75,19 @@ This puts the app in `~/Applications/Night Mode.app` and starts it. No admin pas
 
 1. Click the moon in the menu bar.
 2. Press the big button.
-3. Drag the sliders. The right edge is the plain system minimum, further left is darker.
+3. Drag the sliders or press F1 and F2. Each slider covers the whole range: system brightness on the right, the night range on the left, the system minimum between them. The night range is available only while the mode is on.
 
 **Quit** keeps the app closed until your next login.
 
-Set the levels in the room where you will use them. Both sliders start at −30%. The screen slider lowers the signal, not the light directly, so −50% is only about a fifth of the light at the minimum (an estimate for gamma 2.2), and that looks black in a lit room.
+Set the levels in the room where you will use them. The triangle under each slider is the level the mode turns on at, −50% for the screen and −90% for the keyboard. Drag it to change it. The screen slider lowers the signal, not the light directly, so −50% is only about a fifth of the light at the minimum (an estimate for gamma 2.2), and that looks black in a lit room.
 
-While the mode is off, the sliders only remember their position. Raising the keyboard brightness in Control Center gives the keyboard back to macOS, and the screen stays dimmed.
+**F1 and F2.** Click **Allow** in the panel and turn on Night Mode under Accessibility in System Settings. While the mode is on, F1 from the system minimum goes into the night range in 10% steps, and F2 comes back up and on into the system range. Without this access macOS switches the backlight off for about half a second each time you press F1 at the minimum. The app has no developer certificate, so access does not carry over to a new version: the switch in System Settings stays on, but the panel shows the warning again. Click **Allow** once more and turn the switch on, the button replaces the old entry.
+
+**Schedule.** By default the mode turns off at 8:00 and turns on only by hand. Both are set at the bottom of the panel. If the Mac was asleep at that time, the change happens when it wakes up. Turning the mode on or off by hand works as usual until the next scheduled time.
+
+The big button turns the mode off. From the night range it restores the brightness you had before. If you have already moved up into the system range, the brightness stays where it is.
+
+While the mode is on, the keyboard still goes dark after the inactivity delay set in macOS and comes back to the same level when you touch the Mac.
 
 ## Questions
 
@@ -116,11 +123,11 @@ The gamma dimming applies to every connected display, and the backlight control 
 
 ## How it works
 
-- **Screen.** Private `DisplayServicesSetBrightness` holds the built-in panel at 1/16, the bottom step of the brightness keys. On the tested panel that is about 1 nit, and 0 means the backlight is off. `CGSetDisplayTransferByFormula` lowers the output further. Both are checked every second, so automatic brightness can't lift the screen for long.
-- **Keyboard.** `KeyboardBrightnessClient` from the private CoreBrightness framework runs the fades, and the live level comes from `kbd-backlight` in the IORegistry. Automatic keyboard brightness is paused during the hold and resumed afterwards. When the keyboard dims on idle, the hold returns at the next touch.
-- **Keys.** A listen-only event tap sees the brightness keys without blocking them. On the tested Mac this needed no permission prompt.
+- **Screen.** Private `DisplayServicesSetBrightness` holds the built-in panel at 1/16, the bottom step of the brightness keys. On the tested panel that is about 1 nit, and 0 means the backlight is off. `CGSetDisplayTransferByFormula` lowers the output further. Both are checked four times a second. A change of at least half a key step right after a touch counts as yours and moves the slider. Anything else, such as automatic brightness, is put back.
+- **Keyboard.** `KeyboardBrightnessClient` from the private CoreBrightness framework runs the fades, and the live level comes from `kbd-backlight` in the IORegistry. Automatic keyboard brightness and idle dimming are paused during the hold and resumed afterwards. If macOS starts idle dimming in the middle of a fade, the backlight can get stuck and ignore every command until idle dimming is suspended again, so the hold re-checks this on every step and dims the backlight itself after the same inactivity delay.
+- **Keys.** With Accessibility access an event tap takes F1 and F2 for as long as the mode is on, in both ranges, and Night Mode makes every step itself. macOS applies its own steps late and repeats them until it sees the key released, so sharing the keys with it can drive the backlight to zero. The macOS brightness indicator does not appear while the mode is on. Without access, Night Mode watches the brightness values instead.
 
-It is about 700 lines of Swift with no dependencies.
+It is about 1,500 lines of Swift with no dependencies.
 
 ## Uninstall
 
@@ -157,8 +164,9 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Night Mode is an independe
 
 - **Экран темнее минимальной яркости:** до −80% от системного минимума, подсветка остается включенной.
 - **Подсветка клавиатуры ниже минимума:** до −90%.
-- **Положение бегунков сохраняется** и после перезапуска.
-- **Выход в темноте:** клавиша прибавления яркости (F2) выключает режим, если экрана уже не видно.
+- **Уровни при включении:** экран −50%, клавиатура −90%. Метки под бегунками можно перетащить.
+- **Единая шкала яркости:** при включенном режиме F1 с системного минимума уходит ниже него, а F2 возвращается обратно и дальше. Нужно разрешение «Универсальный доступ», панель его просит.
+- **Расписание:** само выключается в 8:00, вечером может само включаться. Время задается в панели, любой из двух пунктов можно оставить ручным.
 - **Всегда под рукой:** запускается при входе в систему, живет в верхнем меню, значка в Dock нет.
 - **Без сети:** ни учетной записи, ни аналитики.
 

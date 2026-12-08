@@ -1,23 +1,35 @@
 import AppKit
 import Combine
+import os
 
-// Состояние режима: что сохранить при входе, что держать, куда вернуться при выходе.
-final class NightMode: ObservableObject {
-    // Доля ниже системного минимума. У экрана потолок ниже: гамма в ноль — это черный экран.
+// Ночной режим расширяет диапазон яркости вниз. Пока он включен, ниже системного минимума есть ночная
+// зона: подсветка стоит на нижнем шаге, дальше темнит гамма. Выше минимума — обычная системная яркость,
+// режим при этом остается включенным, и «темнее» с минимума снова уходит в ночную зону.
+final class NightMode: ObservableObject, NightSwitch {
+    // Глубина ниже системного минимума. У экрана потолок ниже: гамма в ноль — это черный экран.
     static let screenRange: ClosedRange<Double> = 0...0.8
     static let keyboardRange: ClosedRange<Double> = 0...0.9
+    private static let log = Logger(subsystem: "io.github.donsamoylov.nightmode", category: "mode")
+    private static let keyStep = 0.1
 
     @Published private(set) var isOn = false
-    @Published var screenDim: Double {
-        didSet {
-            UserDefaults.standard.set(screenDim, forKey: "screenDim")
-            hold()
-        }
+    // Текущая глубина. Ноль — системная зона.
+    @Published private(set) var screenLevel = 0.0
+    @Published private(set) var keyboardLevel = 0.0
+    // Системная яркость для бегунков.
+    @Published private(set) var screenSystem = Double(Screen.minimum)
+    @Published private(set) var keyboardSystem = Double(Backlight.floorBrightness)
+    // Уровни, на которые режим встает при включении. На бегунках это метки, их можно перетаскивать.
+    @Published var screenDefault: Double {
+        didSet { UserDefaults.standard.set(screenDefault, forKey: "screenDefault") }
     }
-    @Published var keyboardDim: Double {
+    @Published var keyboardDefault: Double {
+        didSet { UserDefaults.standard.set(keyboardDefault, forKey: "keyboardDefault") }
+    }
+    var panelIsOpen = false {
         didSet {
-            UserDefaults.standard.set(keyboardDim, forKey: "keyboardDim")
-            keyboard?.fraction = 1 - keyboardDim
+            refresh()
+            updateTimer()
         }
     }
 
@@ -26,18 +38,24 @@ final class NightMode: ObservableObject {
     private let keyboard: KeyboardHold?
     private var saved: (screen: Float, keyboard: Float)?
     private var timer: Timer?
-    private var asleep = false
+    private(set) var asleep = false
+    private(set) var enteredAt = Date.distantPast
+    // До этого момента яркость экрана после нашей установки или пробуждения еще может доезжать: не ручная правка.
+    private var settleUntil = Date.distantPast
 
     var onChange: (() -> Void)?
+    var onWake: (() -> Void)?
 
     init(screen: Screen) {
         self.screen = screen
         let defaults = UserDefaults.standard
-        defaults.register(defaults: ["screenDim": 0.3, "keyboardDim": 0.3])
-        screenDim = defaults.double(forKey: "screenDim")
-        keyboardDim = defaults.double(forKey: "keyboardDim")
+        defaults.register(defaults: ["screenDefault": 0.5, "keyboardDefault": 0.9])
+        screenDefault = defaults.double(forKey: "screenDefault")
+        keyboardDefault = defaults.double(forKey: "keyboardDefault")
         backlight = Backlight()
-        keyboard = backlight.map { KeyboardHold(backlight: $0, fraction: 1 - defaults.double(forKey: "keyboardDim")) }
+        keyboard = backlight.map { KeyboardHold(backlight: $0, fraction: 1 - defaults.double(forKey: "keyboardDefault")) }
+        keyboard?.onUserChange = { [weak self] in self?.keyboardLevel = 0 }
+        screen.onGlide = { [weak self] in self?.screenSystem = Double($0) }
 
         let nc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
@@ -50,31 +68,29 @@ final class NightMode: ObservableObject {
 
     func enter() {
         guard !isOn else { return }
-        let keyboardBefore = backlight?.brightness ?? 0
-        saved = (max(screen.brightness ?? Screen.minimum, Screen.minimum), keyboardBefore)
+        saved = (max(screen.brightness ?? Screen.minimum, Screen.minimum), backlight?.brightness ?? 0)
         isOn = true
-        hold()
-        // Выключенную вручную клавиатуру не зажигаем. Ноль при автоподстройке — это простой или светлая комната.
-        if keyboardBefore > 0 || backlight?.isAutoBrightnessEnabled == true { keyboard?.start() }
-        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.hold() }
-        t.tolerance = 0.2
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        enteredAt = Date()
+        settleUntil = Date().addingTimeInterval(1.5)
+        setScreenLevel(screenDefault)
+        setKeyboardLevel(keyboardDefault)
+        updateTimer()
         onChange?()
     }
 
-    func exit() {
+    // К яркости до режима возвращаемся только из ночной зоны. Выше минимума яркость уже выставлена руками.
+    func exit(quitting: Bool = false) {
         guard let saved else { return }
         self.saved = nil
         isOn = false
-        timer?.invalidate()
-        timer = nil
-        keyboard?.stop()
+        updateTimer()
+        let wasInNight = screenLevel > 0
+        screenLevel = 0
         screen.restoreGamma()
-        // Сначала подстройка, потом значение: иначе она сразу уводит клавиатуру от выставленного.
-        keyboard?.resumeAutoBrightness()
-        screen.setBrightness(saved.screen)
-        if saved.keyboard > 0 { backlight?.set(saved.keyboard) }
+        if wasInNight { screen.setBrightness(saved.screen) }
+        if keyboardLevel > 0 { keyboard?.release(to: max(saved.keyboard, Backlight.floorBrightness), confirm: !quitting) }
+        keyboardLevel = 0
+        refresh()
         onChange?()
     }
 
@@ -82,31 +98,139 @@ final class NightMode: ObservableObject {
         if isOn { exit() } else { enter() }
     }
 
-    // Страховка на случай, когда экрана не видно: клавиша прибавления яркости выключает режим.
-    // Система по этой же клавише сдвинет яркость на шаг, поэтому значение ставим еще раз, с задержкой.
-    func brightnessKey(up: Bool) {
+    func setScreenLevel(_ level: Double) {
         guard isOn else { return }
-        let target = saved?.screen
-        if up { exit() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self else { return }
-            if self.isOn {
-                self.hold()
-            } else if let target {
-                self.screen.setBrightness(target)
-            }
+        // Из системной зоны: яркость выше минимума опускаем мы сами, это не ручная правка.
+        if screenLevel == 0, level > 0 {
+            settleUntil = max(settleUntil, Date().addingTimeInterval(0.5))
+            screen.setBrightness(Screen.minimum)
+            screenSystem = Double(Screen.minimum)
+        }
+        screenLevel = min(max(level, NightMode.screenRange.lowerBound), NightMode.screenRange.upperBound)
+        if screenLevel > 0 { holdScreen() } else { screen.restoreGamma() }
+    }
+
+    func setScreenSystem(_ value: Double) {
+        if screenLevel > 0 {
+            screenLevel = 0
+            screen.restoreGamma()
+        }
+        screen.setBrightness(Float(value))
+        screenSystem = value
+    }
+
+    func setKeyboardLevel(_ level: Double) {
+        guard isOn, let keyboard else { return }
+        keyboardLevel = min(max(level, NightMode.keyboardRange.lowerBound), NightMode.keyboardRange.upperBound)
+        if keyboardLevel > 0 {
+            keyboard.fraction = 1 - keyboardLevel
+            keyboard.start()
+        } else {
+            keyboard.release(to: Backlight.floorBrightness)
         }
     }
 
-    private func hold() {
+    func setKeyboardSystem(_ value: Double) {
+        keyboardLevel = 0
+        keyboard?.release(to: Float(value))
+        keyboard?.setSystem(Float(value))
+        keyboardSystem = value
+    }
+
+    // Пока режим включен, F1 и F2 целиком наши, и выше минимума тоже. Если отдать системе нажатие, она
+    // меняет яркость с задержкой и повторяет шаг сама, пока клавишу держат: на минимуме это гасит экран.
+    var takesBrightnessKeys: Bool { isOn && !asleep && (screenLevel > 0 || screen.hasBuiltIn) }
+
+    // fine — мелкий шаг с Option и Shift, как у системы.
+    func stepBrightness(up: Bool, fine: Bool) {
         guard isOn, !asleep else { return }
-        screen.holdGamma(Float(1 - screenDim))
-        if !screen.isHeldAtMinimum { screen.setBrightness(Screen.minimum) }
+        guard screenLevel == 0 else {
+            stepNight(up: up)
+            return
+        }
+        guard let b = screen.glideTarget ?? screen.current else { return }
+        if !up, b <= Screen.minimum + Screen.epsilon {
+            stepNight(up: false)
+            return
+        }
+        let target = min(max(b + (up ? 1 : -1) * (fine ? Screen.fineStep : Screen.keyStep), Screen.minimum), 1)
+        screen.glide(to: target)
+    }
+
+    private func stepNight(up: Bool) {
+        setScreenLevel(((screenLevel + (up ? -1 : 1) * NightMode.keyStep) * 20).rounded() / 20)
+        NightMode.log.notice("screen level \(self.screenLevel)")
+    }
+
+    private func updateTimer() {
+        let needed = isOn || panelIsOpen
+        guard needed != (timer != nil) else { return }
+        timer?.invalidate()
+        timer = nil
+        guard needed else { return }
+        // Часто, чтобы бегунки и удержание не отставали от клавиш.
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 0.05
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func tick() {
+        refresh()
+        guard isOn, !asleep else { return }
+        if screenLevel > 0 {
+            holdScreen()
+        } else if let b = screen.brightness, b < Screen.minimum - Screen.handStep, isHandChange {
+            movedByHand(b)
+        }
+    }
+
+    private var isHandChange: Bool { Date() > settleUntil && UserInput.isRecent }
+
+    private func holdScreen() {
+        guard !asleep else { return }
+        if let b = screen.brightness, abs(b - Screen.minimum) > Screen.epsilon {
+            // Без касаний яркость двигает система: подстройка по освещению или пробуждение. Возвращаем.
+            if abs(b - Screen.minimum) >= Screen.handStep, isHandChange {
+                movedByHand(b)
+                if screenLevel == 0 { return }
+            } else {
+                screen.setBrightness(Screen.minimum)
+            }
+        }
+        screen.holdGamma(Float(1 - screenLevel))
+    }
+
+    // Яркость сдвинули мимо перехвата: разрешения на клавиши нет или это ползунок в Пункте управления.
+    // Вверх — переходим в системную зону. Вниз система гасит панель: возвращаем нижний шаг и уходим глубже.
+    // Панель возвращается примерно через полсекунды, до этого новые сдвиги не считаем.
+    private func movedByHand(_ b: Float) {
+        NightMode.log.notice("screen moved by hand to \(b)")
+        if b > Screen.minimum {
+            screenLevel = 0
+            screen.restoreGamma()
+        } else {
+            settleUntil = Date().addingTimeInterval(1)
+            screen.setBrightness(Screen.minimum)
+            stepNight(up: false)
+        }
+    }
+
+    private func refresh() {
+        if let b = screen.current, abs(Double(b) - screenSystem) > 0.001 { screenSystem = Double(b) }
+        if keyboardLevel == 0, let k = backlight?.brightness {
+            let value = Double(max(k, Backlight.floorBrightness))
+            if abs(value - keyboardSystem) > 0.001 { keyboardSystem = value }
+        }
     }
 
     private func sleep(_ on: Bool) {
         asleep = on
         keyboard?.suspend(on)
-        if !on { hold() }
+        if !on {
+            settleUntil = Date().addingTimeInterval(3)
+            tick()
+            onWake?()
+        }
     }
 }

@@ -30,4 +30,4 @@ SOFTWARE.
 
 ## Google Material Symbols
 
-The moon icon in `Sources/Panel.swift` is `bedtime` from [Google Material Symbols](https://fonts.google.com/icons), Copyright Google LLC, licensed under the Apache License 2.0. The full text is in [LICENSE-APACHE-2.0.txt](LICENSE-APACHE-2.0.txt).
+The moon icon in `Sources/Panel.swift` and in `Resources/AppIcon.icns` is `bedtime` from [Google Material Symbols](https://fonts.google.com/icons), Copyright Google LLC, licensed under the Apache License 2.0. The full text is in [LICENSE-APACHE-2.0.txt](LICENSE-APACHE-2.0.txt).

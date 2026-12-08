@@ -14,27 +14,50 @@ func moon(filled: Bool, size: CGFloat = 18) -> NSImage {
 
 struct PanelView: View {
     @ObservedObject var night: NightMode
+    @ObservedObject var keys: BrightnessKeys
+    @ObservedObject var schedule: Schedule
 
     var body: some View {
-        PanelContent(isOn: night.isOn, toggle: night.toggle,
-                     screenDim: $night.screenDim, keyboardDim: $night.keyboardDim)
+        PanelContent(
+            isOn: night.isOn, status: schedule.statusText(isOn: night.isOn), toggle: night.toggle,
+            screen: ZoneSlider(title: "Screen", depth: NightMode.screenRange.upperBound, floor: Double(Screen.minimum),
+                               isOn: night.isOn, level: night.screenLevel, system: night.screenSystem,
+                               defaultLevel: $night.screenDefault,
+                               setLevel: night.setScreenLevel, setSystem: night.setScreenSystem),
+            keyboard: ZoneSlider(title: "Keyboard", depth: NightMode.keyboardRange.upperBound, floor: Double(Backlight.floorBrightness),
+                                 isOn: night.isOn, level: night.keyboardLevel, system: night.keyboardSystem,
+                                 defaultLevel: $night.keyboardDefault,
+                                 setLevel: night.setKeyboardLevel, setSystem: night.setKeyboardSystem),
+            turnOn: ScheduleRow(title: "Turn on", isScheduled: $schedule.turnsOn, minutes: $schedule.onMinutes),
+            turnOff: ScheduleRow(title: "Turn off", isScheduled: $schedule.turnsOff, minutes: $schedule.offMinutes),
+            keysActive: keys.isActive, allowKeys: keys.requestAccess)
     }
 }
 
 struct PanelContent: View {
     let isOn: Bool
+    let status: String
     let toggle: () -> Void
-    @Binding var screenDim: Double
-    @Binding var keyboardDim: Double
+    let screen: ZoneSlider
+    let keyboard: ZoneSlider
+    let turnOn: ScheduleRow
+    let turnOff: ScheduleRow
+    let keysActive: Bool
+    let allowKeys: () -> Void
 
     var body: some View {
         VStack(spacing: 16) {
-            PowerButton(isOn: isOn, action: toggle)
+            PowerButton(isOn: isOn, status: status, action: toggle)
+            if !keysActive { KeysWarning(allow: allowKeys) }
             VStack(spacing: 14) {
-                LevelSlider(title: "Screen", value: $screenDim, range: NightMode.screenRange)
-                LevelSlider(title: "Keyboard", value: $keyboardDim, range: NightMode.keyboardRange)
+                screen
+                keyboard
             }
-            .opacity(isOn ? 1 : 0.65)
+            Divider()
+            VStack(spacing: 8) {
+                turnOn
+                turnOff
+            }
             HStack {
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
@@ -48,8 +71,68 @@ struct PanelContent: View {
     }
 }
 
+// Без разрешения F1 на минимуме гасит экран. Строка заметная: доступ теряется молча при обновлении.
+private struct KeysWarning: View {
+    let allow: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 15))
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("No access to F1 and F2")
+                    .font(.system(size: 12, weight: .medium))
+                Text("The screen will blink")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button("Allow", action: allow)
+                .controlSize(.small)
+                .help("Opens Accessibility settings. Turn on Night Mode there.")
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.14)))
+    }
+}
+
+struct ScheduleRow: View {
+    let title: String
+    @Binding var isScheduled: Bool
+    @Binding var minutes: Int
+
+    private var time: Binding<Date> {
+        Binding(get: { Schedule.date(minutes) }, set: { minutes = Schedule.minutes($0) })
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+            Spacer()
+            Picker(title, selection: $isScheduled) {
+                Text("Manually").tag(false)
+                Text("At").tag(true)
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+            if isScheduled {
+                DatePicker(title, selection: time, displayedComponents: .hourAndMinute)
+                    .datePickerStyle(.stepperField)
+                    .labelsHidden()
+                    .fixedSize()
+                    .padding(.trailing, 4)
+            }
+        }
+        .frame(height: 24)
+    }
+}
+
 private struct PowerButton: View {
     let isOn: Bool
+    let status: String
     let action: () -> Void
     @State private var isHovered = false
 
@@ -65,7 +148,7 @@ private struct PowerButton: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Night Mode")
                         .font(.system(size: 15, weight: .semibold))
-                    Text(isOn ? "On" : "Off")
+                    Text(status)
                         .font(.system(size: 13))
                         .opacity(0.8)
                 }
@@ -82,7 +165,7 @@ private struct PowerButton: View {
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.18), value: isOn)
         .accessibilityLabel("Night Mode")
-        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityValue(status)
     }
 }
 
@@ -110,30 +193,166 @@ private struct PowerIndicator: View {
     }
 }
 
-private struct LevelSlider: View {
+// Один бегунок на весь диапазон: слева ночная зона, справа системная, между ними системный минимум.
+// Ночная зона доступна, только пока режим включен. Треугольник под дорожкой — уровень при включении.
+struct ZoneSlider: View {
     let title: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
+    let depth: Double
+    let floor: Double
+    let isOn: Bool
+    let level: Double
+    let system: Double
+    @Binding var defaultLevel: Double
+    let setLevel: (Double) -> Void
+    let setSystem: (Double) -> Void
+    @State private var isDraggingDefault = false
 
-    // Вправо светлее, как у обычной яркости: край справа — системный минимум.
-    // Шаг 5% здесь, а не в Slider: со step он рисует точки-деления под дорожкой.
-    private var position: Binding<Double> {
-        Binding(get: { -value }, set: { value = abs(($0 / 0.05).rounded() * 0.05) })
+    private static let nightShare = 0.4
+    private static let thumb: CGFloat = 20
+    private static let height: CGFloat = 48
+    private static let trackY: CGFloat = 11
+
+    private var inNight: Bool { isOn && level > 0 }
+
+    private func position(level: Double) -> Double { ZoneSlider.nightShare * (1 - min(level, depth) / depth) }
+
+    private func position(system: Double) -> Double {
+        ZoneSlider.nightShare + (1 - ZoneSlider.nightShare) * (min(max(system, floor), 1) - floor) / (1 - floor)
+    }
+
+    private var thumbPosition: Double { inNight ? position(level: level) : position(system: system) }
+
+    private func percent(_ value: Double) -> Int { Int((value * 100).rounded()) }
+
+    private var valueText: String {
+        if isDraggingDefault { return "default −\(percent(defaultLevel))%" }
+        if inNight { return "−\(percent(level))%" }
+        return system <= floor + 0.002 ? "minimum" : "\(percent(system))%"
+    }
+
+    private func snapped(_ value: Double) -> Double { (value / 0.05).rounded() * 0.05 }
+
+    private func apply(_ raw: Double) {
+        let share = ZoneSlider.nightShare
+        let p = min(max(raw, isOn ? 0 : share), 1)
+        let night = p < share ? snapped(depth * (1 - p / share)) : 0
+        if night > 0 {
+            setLevel(night)
+        } else {
+            setSystem(floor + (max(p, share) - share) / (1 - share) * (1 - floor))
+        }
+    }
+
+    private func applyDefault(_ raw: Double) {
+        let share = ZoneSlider.nightShare
+        defaultLevel = max(snapped(depth * (1 - min(max(raw, 0), share) / share)), 0.05)
     }
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 3) {
             HStack {
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
                 Spacer()
-                Text(value < 0.005 ? "minimum" : "−\(Int((value * 100).rounded()))%")
+                Text(valueText)
                     .font(.system(size: 13).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            Slider(value: position, in: -range.upperBound...(-range.lowerBound))
-                .labelsHidden()
-                .accessibilityLabel(title)
+            GeometryReader { geo in
+                let inset = ZoneSlider.thumb / 2
+                let span = geo.size.width - ZoneSlider.thumb
+                let x = { (p: Double) -> CGFloat in inset + span * p }
+                let value = { (location: CGFloat) -> Double in Double((location - inset) / span) }
+                ZStack(alignment: .topLeading) {
+                    track(x: x)
+                    captions(x: x, width: geo.size.width)
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .frame(height: ZoneSlider.thumb + 2)
+                        .gesture(DragGesture(minimumDistance: 0).onChanged { apply(value($0.location.x)) })
+                    Circle()
+                        .fill(Color.white)
+                        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
+                        .frame(width: ZoneSlider.thumb, height: ZoneSlider.thumb)
+                        .position(x: x(thumbPosition), y: ZoneSlider.trackY)
+                        .allowsHitTesting(false)
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .frame(width: 26, height: 14)
+                        .position(x: x(position(level: defaultLevel)), y: 28)
+                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(title))
+                            .onChanged {
+                                isDraggingDefault = true
+                                applyDefault(value($0.location.x))
+                            }
+                            .onEnded { _ in isDraggingDefault = false })
+                        .help("Level Night Mode turns on at. Drag to change.")
+                }
+                .coordinateSpace(name: title)
+            }
+            .frame(height: ZoneSlider.height)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(valueText)
+        .accessibilityAdjustableAction { direction in
+            apply(thumbPosition + (direction == .increment ? 0.05 : -0.05))
+        }
+    }
+
+    private func track(x: @escaping (Double) -> CGFloat) -> some View {
+        Canvas { context, _ in
+            let share = ZoneSlider.nightShare
+            let left = x(0), middle = x(share), right = x(1), thumbX = x(thumbPosition)
+            let top = ZoneSlider.trackY - 3
+            func bar(_ from: CGFloat, _ to: CGFloat) -> Path {
+                Path(roundedRect: CGRect(x: from, y: top, width: max(to - from, 0), height: 6), cornerRadius: 3)
+            }
+            let nightBar = bar(left, middle - 1)
+            if isOn {
+                context.fill(nightBar, with: .color(.indigo.opacity(0.25)))
+                context.fill(bar(left, inNight ? thumbX : middle - 1), with: .color(.indigo))
+            } else {
+                context.fill(nightBar, with: .color(.primary.opacity(0.07)))
+                context.drawLayer { layer in
+                    layer.clip(to: nightBar)
+                    for lineX in stride(from: left - 6, to: middle, by: 5) {
+                        var line = Path()
+                        line.move(to: CGPoint(x: lineX, y: top + 6))
+                        line.addLine(to: CGPoint(x: lineX + 6, y: top))
+                        layer.stroke(line, with: .color(.primary.opacity(0.28)), lineWidth: 1)
+                    }
+                }
+            }
+            context.fill(bar(middle + 1, right), with: .color(.primary.opacity(0.14)))
+            if !inNight { context.fill(bar(middle + 1, thumbX), with: .color(.accentColor)) }
+            context.fill(Path(CGRect(x: middle - 1, y: ZoneSlider.trackY - 8, width: 2, height: 16)), with: .color(.secondary))
+
+            let markX = x(position(level: defaultLevel))
+            var mark = Path()
+            mark.move(to: CGPoint(x: markX, y: 23))
+            mark.addLine(to: CGPoint(x: markX - 5, y: 32))
+            mark.addLine(to: CGPoint(x: markX + 5, y: 32))
+            mark.closeSubpath()
+            context.fill(mark, with: .color(isOn ? .indigo : .secondary))
+        }
+    }
+
+    private func captions(x: @escaping (Double) -> CGFloat, width: CGFloat) -> some View {
+        let y: CGFloat = 41
+        return ZStack {
+            Text(isOn ? "Night on" : "Night off")
+                .foregroundStyle(isOn ? Color.indigo : Color.secondary)
+                .frame(width: 70, alignment: .leading)
+                .position(x: 35, y: y)
+            Text("min")
+                .foregroundStyle(.secondary)
+                .position(x: x(ZoneSlider.nightShare), y: y)
+            Text("System")
+                .foregroundStyle(.secondary)
+                .frame(width: 70, alignment: .trailing)
+                .position(x: width - 35, y: y)
+        }
+        .font(.system(size: 10))
     }
 }

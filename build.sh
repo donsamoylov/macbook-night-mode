@@ -9,10 +9,15 @@ APP="build/Night Mode.app"
 LABEL=io.github.donsamoylov.nightmode
 AGENT=~/Library/LaunchAgents/$LABEL.plist
 
-rm -rf build && mkdir -p "$APP/Contents/MacOS"
+rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -target arm64-apple-macos14 -framework AppKit -framework IOKit -framework SwiftUI Sources/*.swift -o "$APP/Contents/MacOS/NightMode"
 cp Info.plist "$APP/Contents/Info.plist"
-codesign --force --timestamp=none --sign - "$APP"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# С постоянным сертификатом доступ к клавишам переживает новую сборку. Его имя лежит в .signing-identity
+# (не в git) и нужно только для установки на этот Mac, архив для релиза всегда без сертификата.
+IDENTITY=-
+if [[ ${1:-} == --install && -f .signing-identity ]]; then IDENTITY=$(<.signing-identity); fi
+codesign --force --timestamp=none --sign "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
 
 if [[ ${1:-} == --zip ]]; then
@@ -28,6 +33,8 @@ if [[ ${1:-} == --install ]]; then
   rm -rf ~/Applications/"Night Mode.app"
   mkdir -p ~/Applications
   cp -R "$APP" ~/Applications/
+  # Приложение запускает launchd, сам Finder про новую версию не узнает, и значок останется старым.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f ~/Applications/"Night Mode.app"
   cat > "$AGENT" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
