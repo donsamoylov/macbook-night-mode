@@ -2,36 +2,45 @@ import AppKit
 import Combine
 import os
 
-// Остановка плееров через заданное время: заснули под музыку или видео, дальше тишина. Срабатывает один раз.
+// Остановка плееров через заданное время: заснули под музыку или видео, дальше тишина.
+// Если за 10 минут после этого таймер не запустили снова, показываем экран входа и гасим дисплей.
 final class PlayerPause: ObservableObject {
     static let range = 5...120
     static let step = 5
+    private static let lockDelay: TimeInterval = 10 * 60
+    // Позже этого срока событие пришло уже после пробуждения: Mac проспал его, блокировать поздно.
+    private static let lateLimit: TimeInterval = 30
     private static let log = Logger(subsystem: "io.github.donsamoylov.nightmode", category: "players")
 
     @Published var minutes: Int {
         didSet { defaults.set(minutes, forKey: "pauseMinutes") }
     }
     @Published private(set) var deadline: Date?
+    // Плееры уже остановлены, идет отсчет до экрана входа.
+    @Published private(set) var isLocking = false
 
     private let defaults: UserDefaults
     private let now: () -> Date
     private let pause: () -> Void
     private let prepare: () -> Void
+    private let lock: () -> Void
     private var timer: Timer?
     private var duration: TimeInterval = 1
 
     init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init,
-         prepare: @escaping () -> Void = Players.requestAccess, pause: @escaping () -> Void = Players.pauseAll) {
+         prepare: @escaping () -> Void = Players.requestAccess, pause: @escaping () -> Void = Players.pauseAll,
+         lock: @escaping () -> Void = LoginScreen.show) {
         self.defaults = defaults
         self.now = now
         self.prepare = prepare
         self.pause = pause
+        self.lock = lock
         defaults.register(defaults: ["pauseMinutes": 15])
         minutes = min(max(defaults.integer(forKey: "pauseMinutes"), PlayerPause.range.lowerBound), PlayerPause.range.upperBound)
         // Плеер открыли уже во время отсчета: разрешение спрашиваем сразу, а не когда хозяин уснул.
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, self.deadline != nil else { return }
+            guard let self, self.isRunning, !self.isLocking else { return }
             self.prepare()
         }
     }
@@ -39,8 +48,9 @@ final class PlayerPause: ObservableObject {
     var isRunning: Bool { deadline != nil }
 
     func start() {
-        guard !isRunning else { return }
-        arm()
+        guard !isRunning || isLocking else { return }
+        isLocking = false
+        arm(TimeInterval(minutes * 60))
         prepare()
     }
 
@@ -48,14 +58,25 @@ final class PlayerPause: ObservableObject {
         timer?.invalidate()
         timer = nil
         deadline = nil
+        isLocking = false
     }
 
     // Таймер во сне не идет, поэтому после пробуждения проверяем и его.
     func check() {
         guard let deadline, now() >= deadline else { return }
+        let isLate = now().timeIntervalSince(deadline) > PlayerPause.lateLimit
+        let wasLocking = isLocking
         stop()
-        PlayerPause.log.notice("pausing players by timer")
+        if wasLocking {
+            PlayerPause.log.notice("login screen by timer, late: \(isLate)")
+            if !isLate { lock() }
+            return
+        }
+        PlayerPause.log.notice("pausing players by timer, late: \(isLate)")
         pause()
+        guard !isLate else { return }
+        isLocking = true
+        arm(PlayerPause.lockDelay)
     }
 
     func statusText(at date: Date) -> String {
@@ -73,9 +94,9 @@ final class PlayerPause: ObservableObject {
         deadline.map { min(max($0.timeIntervalSince(date), 0), duration) }
     }
 
-    private func arm() {
+    private func arm(_ interval: TimeInterval) {
         timer?.invalidate()
-        duration = TimeInterval(minutes * 60)
+        duration = interval
         deadline = now().addingTimeInterval(duration)
         let t = Timer(timeInterval: duration + 0.1, repeats: false) { [weak self] _ in self?.check() }
         t.tolerance = 1
@@ -141,7 +162,7 @@ enum Players {
         log.notice("\(id, privacy: .public): script exit \(status)")
     }
 
-    private static func launch(_ path: String, _ arguments: [String]) -> Int32 {
+    static func launch(_ path: String, _ arguments: [String]) -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
@@ -168,5 +189,25 @@ enum Players {
         let pauseCommand: UInt32 = 1
         let sent = unsafeBitCast(symbol, to: Send.self)(pauseCommand, nil)
         log.notice("pause sent to the current player: \(sent)")
+    }
+}
+
+// Экран входа. Дисплей гасим отдельно: другая программа, например звонок, может держать его включенным всю ночь.
+enum LoginScreen {
+    private static let log = Logger(subsystem: "io.github.donsamoylov.nightmode", category: "players")
+
+    static func show() {
+        typealias Lock = @convention(c) () -> Int32
+        if let lib = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_NOW),
+           let symbol = dlsym(lib, "SACLockScreenImmediate") {
+            let status = unsafeBitCast(symbol, to: Lock.self)()
+            log.notice("lock: \(status)")
+        } else {
+            log.error("login.framework is unavailable")
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            let status = Players.launch("/usr/bin/pmset", ["displaysleepnow"])
+            log.notice("display off: \(status)")
+        }
     }
 }

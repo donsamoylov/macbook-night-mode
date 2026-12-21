@@ -32,7 +32,8 @@ struct PanelView: View {
             turnOn: ScheduleRow(title: "Turn on", isScheduled: $schedule.turnsOn, minutes: $schedule.onMinutes),
             turnOff: ScheduleRow(title: "Turn off", isScheduled: $schedule.turnsOff, minutes: $schedule.offMinutes),
             pause: PauseRow(minutes: $players.minutes, status: players.statusText, progress: players.progress,
-                            isRunning: players.isRunning, start: players.start, stop: players.stop),
+                            isRunning: players.isRunning, isLocking: players.isLocking,
+                            start: players.start, stop: players.stop),
             keysActive: keys.isActive, allowKeys: keys.requestAccess)
     }
 }
@@ -142,6 +143,7 @@ struct PauseRow: View {
     let status: (Date) -> String
     let progress: (Date) -> Double?
     let isRunning: Bool
+    let isLocking: Bool
     let start: () -> Void
     let stop: () -> Void
 
@@ -163,31 +165,43 @@ struct PauseRow: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(spacing: 6) {
                 HStack(spacing: 8) {
-                    Text("Stop players in")
+                    Text(isLocking ? "Lock screen in" : "Stop players in")
                         .font(.system(size: 13, weight: .medium))
                     Spacer()
                     Text(status(context.date))
                         .font(.system(size: 13).monospacedDigit())
                         .foregroundStyle(.secondary)
-                    button
+                    // Плееры остановлены: Play запускает таймер заново, Stop отменяет экран входа.
+                    if isLocking || !isRunning { startButton }
+                    if isRunning { stopButton }
                 }
                 track(progress(context.date))
             }
         }
     }
 
-    private var button: some View {
-        Button(action: isRunning ? stop : start) {
-            Image(systemName: isRunning ? "stop.fill" : "play.fill")
+    private var startButton: some View {
+        button("play.fill", isAccent: false, isLocking ? "Restart the timer" : "Start the timer",
+               help: "Stops the players when it runs out and locks the screen 10 minutes later", action: start)
+    }
+
+    private var stopButton: some View {
+        button("stop.fill", isAccent: true, isLocking ? "Don't lock the screen" : "Stop the timer", action: stop)
+    }
+
+    private func button(_ symbol: String, isAccent: Bool, _ title: String, help: String? = nil,
+                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
                 .font(.system(size: 11))
-                .foregroundStyle(isRunning ? Color.white : Color.primary)
+                .foregroundStyle(isAccent ? Color.white : Color.primary)
                 .frame(width: 26, height: 26)
-                .background(Circle().fill(isRunning ? Color.indigo : Color.primary.opacity(0.1)))
+                .background(Circle().fill(isAccent ? Color.indigo : Color.primary.opacity(0.1)))
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
-        .help(isRunning ? "Stop the timer" : "Start the timer: pauses the players when it runs out")
-        .accessibilityLabel(isRunning ? "Stop the timer" : "Start the timer")
+        .help(help.map { "\(title). \($0)." } ?? title)
+        .accessibilityLabel(title)
     }
 
     private func track(_ progress: Double?) -> some View {
