@@ -36,6 +36,7 @@ At night the lowest brightness on a MacBook is still too bright. One more press 
 - **Everything comes back.** Turning the mode off restores your previous screen and keyboard brightness and automatic keyboard brightness.
 - **One continuous brightness range.** While the mode is on, the brightness keys carry on below the system minimum instead of switching the screen off, and back up past it. This needs Accessibility access, which the panel asks for.
 - **Runs on a schedule.** Turns itself off at 8:00, and can turn itself on in the evening. Set the times in the panel, or switch either one to manual.
+- **Pauses your players.** Flip the switch and everything playing stops after 15 minutes, or any time from 5 minutes to 2 hours.
 - **Always there.** Starts at login, lives in the menu bar, no Dock icon.
 - **Nothing leaves your Mac.** No network code, no account, no analytics.
 
@@ -85,6 +86,8 @@ Set the levels in the room where you will use them. The triangle under each slid
 
 **Schedule.** By default the mode turns off at 8:00 and turns on only by hand. Both are set at the bottom of the panel. If the Mac was asleep at that time, the change happens when it wakes up. Turning the mode on or off by hand works as usual until the next scheduled time.
 
+**Pause players.** Set the minutes with the slider at the bottom of the panel and turn on the switch. When the time runs out, playback pauses and the switch turns itself off. It works with the mode on or off, and moving the slider starts the countdown again. macOS lets an app pause only the current player, the one the Play key controls, including a video in a browser. Music, TV, Spotify, QuickTime Player and VLC are also paused when they are not the current one: the first time, macOS asks to let Night Mode control each of them. If two browsers or tabs play at once, only the current one pauses.
+
 The big button turns the mode off. From the night range it restores the brightness you had before. If you have already moved up into the system range, the brightness stays where it is.
 
 While the mode is on, the keyboard still goes dark after the inactivity delay set in macOS and comes back to the same level when you touch the Mac.
@@ -127,7 +130,7 @@ The gamma dimming applies to every connected display, and the backlight control 
 - **Keyboard.** `KeyboardBrightnessClient` from the private CoreBrightness framework runs the fades, and the live level comes from `kbd-backlight` in the IORegistry. Automatic keyboard brightness and idle dimming are paused during the hold and resumed afterwards. If macOS starts idle dimming in the middle of a fade, the backlight can get stuck and ignore every command until idle dimming is suspended again, so the hold re-checks this on every step and dims the backlight itself after the same inactivity delay.
 - **Keys.** With Accessibility access an event tap takes F1 and F2 for as long as the mode is on, in both ranges, and Night Mode makes every step itself. macOS applies its own steps late and repeats them until it sees the key released, so sharing the keys with it can drive the backlight to zero. The macOS brightness indicator does not appear while the mode is on. Without access, Night Mode watches the brightness values instead.
 
-It is about 1,500 lines of Swift with no dependencies.
+It is about 1,900 lines of Swift with no dependencies.
 
 ## Uninstall
 
@@ -167,6 +170,7 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Night Mode is an independe
 - **Уровни при включении:** экран −50%, клавиатура −90%. Метки под бегунками можно перетащить.
 - **Единая шкала яркости:** при включенном режиме F1 с системного минимума уходит ниже него, а F2 возвращается обратно и дальше. Нужно разрешение «Универсальный доступ», панель его просит.
 - **Расписание:** само выключается в 8:00, вечером может само включаться. Время задается в панели, любой из двух пунктов можно оставить ручным.
+- **Пауза плееров:** включите переключатель, и через 15 минут музыка и видео встанут на паузу. Время меняется бегунком, от 5 минут до 2 часов.
 - **Всегда под рукой:** запускается при входе в систему, живет в верхнем меню, значка в Dock нет.
 - **Без сети:** ни учетной записи, ни аналитики.
 

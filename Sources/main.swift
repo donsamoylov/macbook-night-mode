@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var night: NightMode!
     private var keys: BrightnessKeys!
     private var schedule: Schedule!
+    private let players = PlayerPause()
     private let popover = NSPopover()
     private var outsideClickMonitor: Any?
 
@@ -27,9 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                               step: { [weak self] up, fine in self?.night.stepBrightness(up: up, fine: fine) })
 
         schedule = Schedule(night: night)
-        night.onWake = { [weak self] in self?.schedule.check() }
+        night.onWake = { [weak self] in
+            self?.schedule.check()
+            self?.players.check()
+        }
 
-        let hosting = NSHostingController(rootView: PanelView(night: night, keys: keys, schedule: schedule))
+        let hosting = NSHostingController(rootView: PanelView(night: night, keys: keys, schedule: schedule, players: players))
         hosting.sizingOptions = .preferredContentSize
         popover.contentViewController = hosting
         // Сами закрываем по клику снаружи: transient закрылся бы на нажатии и тут же открылся снова по иконке.

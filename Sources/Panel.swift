@@ -16,6 +16,7 @@ struct PanelView: View {
     @ObservedObject var night: NightMode
     @ObservedObject var keys: BrightnessKeys
     @ObservedObject var schedule: Schedule
+    @ObservedObject var players: PlayerPause
 
     var body: some View {
         PanelContent(
@@ -30,6 +31,7 @@ struct PanelView: View {
                                  setLevel: night.setKeyboardLevel, setSystem: night.setKeyboardSystem),
             turnOn: ScheduleRow(title: "Turn on", isScheduled: $schedule.turnsOn, minutes: $schedule.onMinutes),
             turnOff: ScheduleRow(title: "Turn off", isScheduled: $schedule.turnsOff, minutes: $schedule.offMinutes),
+            pause: PauseRow(isOn: $players.isOn, minutes: $players.minutes, status: players.statusText),
             keysActive: keys.isActive, allowKeys: keys.requestAccess)
     }
 }
@@ -42,6 +44,7 @@ struct PanelContent: View {
     let keyboard: ZoneSlider
     let turnOn: ScheduleRow
     let turnOff: ScheduleRow
+    let pause: PauseRow
     let keysActive: Bool
     let allowKeys: () -> Void
 
@@ -58,6 +61,8 @@ struct PanelContent: View {
                 turnOn
                 turnOff
             }
+            Divider()
+            pause
             HStack {
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
@@ -127,6 +132,80 @@ struct ScheduleRow: View {
             }
         }
         .frame(height: 24)
+    }
+}
+
+// Пауза плееров: выключатель запускает отсчет, бегунок задает минуты.
+struct PauseRow: View {
+    @Binding var isOn: Bool
+    @Binding var minutes: Int
+    let status: (Date) -> String
+
+    private static let thumb: CGFloat = 20
+
+    private var position: Double {
+        let range = PlayerPause.range
+        return Double(minutes - range.lowerBound) / Double(range.upperBound - range.lowerBound)
+    }
+
+    private func apply(_ raw: Double) {
+        let range = PlayerPause.range, step = Double(PlayerPause.step)
+        let value = Double(range.lowerBound) + min(max(raw, 0), 1) * Double(range.upperBound - range.lowerBound)
+        minutes = Int((value / step).rounded() * step)
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text("Pause players in")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer()
+                // Остаток обновляется сам, пока панель открыта.
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(status(context.date))
+                        .font(.system(size: 13).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("Pause players", isOn: $isOn)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .tint(.indigo)
+            }
+            GeometryReader { geo in
+                let span = geo.size.width - PauseRow.thumb
+                let x = PauseRow.thumb / 2 + span * position
+                ZStack(alignment: .topLeading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(height: 6)
+                        .padding(.horizontal, PauseRow.thumb / 2)
+                        .offset(y: 8)
+                    Capsule()
+                        .fill(isOn ? Color.indigo : Color.secondary)
+                        .frame(width: max(x - PauseRow.thumb / 2, 0), height: 6)
+                        .offset(x: PauseRow.thumb / 2, y: 8)
+                    Circle()
+                        .fill(Color.white)
+                        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
+                        .frame(width: PauseRow.thumb, height: PauseRow.thumb)
+                        .position(x: x, y: 11)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged {
+                    apply(Double(($0.location.x - PauseRow.thumb / 2) / span))
+                })
+            }
+            .frame(height: 22)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Pause players in")
+            .accessibilityValue("\(minutes) minutes")
+            .accessibilityAdjustableAction { direction in
+                let range = PlayerPause.range
+                let next = minutes + (direction == .increment ? 1 : -1) * PlayerPause.step
+                minutes = min(max(next, range.lowerBound), range.upperBound)
+            }
+        }
     }
 }
 
