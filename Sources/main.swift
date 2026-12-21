@@ -23,7 +23,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         night = NightMode(screen: screen)
-        night.onChange = { [weak self] in self?.updateIcon() }
+        night.onChange = { [weak self] in
+            guard let self else { return }
+            self.updateIcon()
+            // Таймер — часть ночного режима и без него не идет.
+            if !self.night.isOn { self.players.stop() }
+        }
         keys = BrightnessKeys(wants: { [weak self] in self?.night.takesBrightnessKeys ?? false },
                               step: { [weak self] up, fine in self?.night.stepBrightness(up: up, fine: fine) })
 

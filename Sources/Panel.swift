@@ -52,7 +52,7 @@ struct PanelContent: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            PowerButton(isOn: isOn, status: status, action: toggle)
+            PowerCard(isOn: isOn, status: status, action: toggle, pause: pause)
             if !keysActive { KeysWarning(allow: allowKeys) }
             VStack(spacing: 14) {
                 screen
@@ -63,8 +63,6 @@ struct PanelContent: View {
                 turnOn
                 turnOff
             }
-            Divider()
-            pause
             HStack {
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
@@ -137,7 +135,7 @@ struct ScheduleRow: View {
     }
 }
 
-// Остановка плееров. До запуска дорожка — бегунок с минутами, во время отсчета — прогресс.
+// Остановка плееров, живет на цветной кнопке режима, поэтому вся белая. До запуска дорожка — бегунок с минутами, во время отсчета — прогресс.
 struct PauseRow: View {
     @Binding var minutes: Int
     let status: (Date) -> String
@@ -160,43 +158,66 @@ struct PauseRow: View {
         minutes = Int((value / step).rounded() * step)
     }
 
+    private var title: String { isLocking ? "Lock screen in" : "Stop players in" }
+
     var body: some View {
         // Раз в секунду: остаток и прогресс идут сами, пока панель открыта.
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            VStack(spacing: 6) {
+            VStack(spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(isLocking ? "Lock screen in" : "Stop players in")
-                        .font(.system(size: 13, weight: .medium))
-                    Spacer()
-                    Text(status(context.date))
-                        .font(.system(size: 13).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    main(status(context.date))
                     // Плееры остановлены: Play запускает таймер заново, Stop отменяет экран входа.
                     if isLocking || !isRunning { startButton }
                     if isRunning { stopButton }
                 }
                 track(progress(context.date))
             }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.16)))
         }
     }
 
+    // Нажимается вся строка, как у большой кнопки.
+    private func main(_ status: String) -> some View {
+        Button(action: isRunning && !isLocking ? stop : start) {
+            HStack(spacing: 10) {
+                Image(systemName: isLocking ? "lock.fill" : "timer")
+                    .font(.system(size: 18, weight: .medium))
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(status)
+                        .font(.system(size: 12).monospacedDigit())
+                        .opacity(0.8)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(title)
+        .accessibilityValue(status)
+    }
+
     private var startButton: some View {
-        button("play.fill", isAccent: false, isLocking ? "Restart the timer" : "Start the timer",
+        button("play.fill", isLocking ? "Restart the timer" : "Start the timer",
                help: "Stops the players when it runs out and locks the screen 10 minutes later", action: start)
     }
 
     private var stopButton: some View {
-        button("stop.fill", isAccent: true, isLocking ? "Don't lock the screen" : "Stop the timer", action: stop)
+        button("stop.fill", isLocking ? "Don't lock the screen" : "Stop the timer", action: stop)
     }
 
-    private func button(_ symbol: String, isAccent: Bool, _ title: String, help: String? = nil,
-                        action: @escaping () -> Void) -> some View {
+    private func button(_ symbol: String, _ title: String, help: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11))
-                .foregroundStyle(isAccent ? Color.white : Color.primary)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(isAccent ? Color.indigo : Color.primary.opacity(0.1)))
+                .font(.system(size: 12))
+                .foregroundStyle(Color.indigo)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(Color.white))
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
@@ -210,11 +231,11 @@ struct PauseRow: View {
             let span = geo.size.width - PauseRow.thumb
             ZStack(alignment: .topLeading) {
                 Capsule()
-                    .fill(Color.primary.opacity(0.14))
+                    .fill(Color.white.opacity(0.25))
                     .frame(width: span, height: 6)
                     .offset(x: inset, y: 8)
                 Capsule()
-                    .fill(progress == nil ? Color.secondary : Color.indigo)
+                    .fill(Color.white.opacity(progress == nil ? 0.7 : 1))
                     .frame(width: span * (progress ?? position), height: 6)
                     .offset(x: inset, y: 8)
                 if progress == nil {
@@ -244,10 +265,12 @@ struct PauseRow: View {
     }
 }
 
-private struct PowerButton: View {
+// Большая кнопка режима. Пока режим включен, внутри нее вторая такая же кнопка: таймер плееров.
+private struct PowerCard: View {
     let isOn: Bool
     let status: String
     let action: () -> Void
+    let pause: PauseRow
     @State private var isHovered = false
 
     private var fill: Color {
@@ -255,31 +278,37 @@ private struct PowerButton: View {
     }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 14) {
-                Image(nsImage: moon(filled: isOn, size: 30))
-                    .renderingMode(.template)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Night Mode")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text(status)
-                        .font(.system(size: 13))
-                        .opacity(0.8)
+        VStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: 14) {
+                    Image(nsImage: moon(filled: isOn, size: 30))
+                        .renderingMode(.template)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Night Mode")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(status)
+                            .font(.system(size: 13))
+                            .opacity(0.8)
+                    }
+                    Spacer(minLength: 0)
+                    PowerIndicator(isOn: isOn)
                 }
-                Spacer(minLength: 0)
-                PowerIndicator(isOn: isOn)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: 76)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 76)
-            .foregroundStyle(isOn ? Color.white : Color.primary)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(fill))
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .buttonStyle(PressStyle())
+            .onHover { isHovered = $0 }
+            .accessibilityLabel("Night Mode")
+            .accessibilityValue(status)
+            if isOn {
+                pause
+                    .padding([.horizontal, .bottom], 8)
+            }
         }
-        .buttonStyle(PressStyle())
-        .onHover { isHovered = $0 }
+        .foregroundStyle(isOn ? Color.white : Color.primary)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(fill))
         .animation(.easeOut(duration: 0.18), value: isOn)
-        .accessibilityLabel("Night Mode")
-        .accessibilityValue(status)
     }
 }
 
