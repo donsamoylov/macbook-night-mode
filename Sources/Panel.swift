@@ -136,7 +136,7 @@ struct ScheduleRow: View {
     }
 }
 
-// Пауза плееров и гашение экрана. До запуска дорожка — бегунок с минутами, во время отсчета — прогресс.
+// Остановка плееров. До запуска дорожка — бегунок с минутами, во время отсчета — прогресс.
 struct PauseRow: View {
     @Binding var minutes: Int
     let status: (Date) -> String
@@ -163,7 +163,7 @@ struct PauseRow: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(spacing: 6) {
                 HStack(spacing: 8) {
-                    Text("Players and screen off")
+                    Text("Stop players in")
                         .font(.system(size: 13, weight: .medium))
                     Spacer()
                     Text(status(context.date))
@@ -186,7 +186,7 @@ struct PauseRow: View {
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
-        .help(isRunning ? "Stop the timer" : "Start the timer: pauses all players, then turns the screen off")
+        .help(isRunning ? "Stop the timer" : "Start the timer: pauses the players when it runs out")
         .accessibilityLabel(isRunning ? "Stop the timer" : "Start the timer")
     }
 
@@ -219,7 +219,7 @@ struct PauseRow: View {
         }
         .frame(height: 22)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(progress == nil ? "Minutes until players and screen turn off" : "Timer progress")
+        .accessibilityLabel(progress == nil ? "Minutes until players stop" : "Timer progress")
         .accessibilityValue(progress.map { "\(Int($0 * 100))%" } ?? "\(minutes) minutes")
         .accessibilityAdjustableAction { direction in
             guard progress == nil else { return }

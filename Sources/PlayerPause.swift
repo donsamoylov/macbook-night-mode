@@ -2,12 +2,10 @@ import AppKit
 import Combine
 import os
 
-// Пауза всех плееров и гашение экрана через заданное время: заснули под музыку или видео, дальше тишина
-// и темнота. Срабатывает один раз.
+// Остановка плееров через заданное время: заснули под музыку или видео, дальше тишина. Срабатывает один раз.
 final class PlayerPause: ObservableObject {
     static let range = 5...120
     static let step = 5
-    private static let lateLimit: TimeInterval = 30
     private static let log = Logger(subsystem: "io.github.donsamoylov.nightmode", category: "players")
 
     @Published var minutes: Int {
@@ -17,13 +15,13 @@ final class PlayerPause: ObservableObject {
 
     private let defaults: UserDefaults
     private let now: () -> Date
-    private let pause: (Bool) -> Void
+    private let pause: () -> Void
     private let prepare: () -> Void
     private var timer: Timer?
     private var duration: TimeInterval = 1
 
     init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init,
-         prepare: @escaping () -> Void = Players.requestAccess, pause: @escaping (Bool) -> Void = Players.pauseAll(screenOff:)) {
+         prepare: @escaping () -> Void = Players.requestAccess, pause: @escaping () -> Void = Players.pauseAll) {
         self.defaults = defaults
         self.now = now
         self.prepare = prepare
@@ -55,11 +53,9 @@ final class PlayerPause: ObservableObject {
     // Таймер во сне не идет, поэтому после пробуждения проверяем и его.
     func check() {
         guard let deadline, now() >= deadline else { return }
-        // Mac проспал конец отсчета, и его только что разбудили: экран не гасим.
-        let isLate = now().timeIntervalSince(deadline) > PlayerPause.lateLimit
         stop()
-        PlayerPause.log.notice("pausing players by timer, late: \(isLate)")
-        pause(!isLate)
+        PlayerPause.log.notice("pausing players by timer")
+        pause()
     }
 
     func statusText(at date: Date) -> String {
@@ -107,17 +103,18 @@ enum Players {
         scripts.keys.filter { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }.sorted()
     }
 
-    static func pauseAll(screenOff: Bool) {
-        let targets = running
+    // Одной команды мало: плеер может переключиться на следующий ролик, а текущим стать другой.
+    // Повторяем раз в секунду. Команда именно «пауза», поэтому стоящий плеер повтор не запустит.
+    private static let attempts = 6
+
+    static func pauseAll() {
         // Не в главном потоке: зависший плеер не должен остановить удержание яркости.
         queue.async {
-            for id in targets where access(to: id, ask: false) == noErr { run(id) }
-            sendPause()
-            guard screenOff else { return }
-            // Плееру нужно время остановиться. pmset гасит экран, даже если его удерживает другая программа.
-            Thread.sleep(forTimeInterval: 1)
-            let status = launch("/usr/bin/pmset", ["displaysleepnow"])
-            log.notice("screen off: \(status)")
+            for attempt in 0..<attempts {
+                if attempt > 0 { Thread.sleep(forTimeInterval: 1) }
+                for id in running where access(to: id, ask: false) == noErr { run(id) }
+                sendPause()
+            }
         }
     }
 

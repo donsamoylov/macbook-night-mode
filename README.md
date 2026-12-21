@@ -36,7 +36,7 @@ At night the lowest brightness on a MacBook is still too bright. One more press 
 - **Everything comes back.** Turning the mode off restores your previous screen and keyboard brightness and automatic keyboard brightness.
 - **One continuous brightness range.** While the mode is on, the brightness keys carry on below the system minimum instead of switching the screen off, and back up past it. This needs Accessibility access, which the panel asks for.
 - **Runs on a schedule.** Turns itself off at 8:00, and can turn itself on in the evening. Set the times in the panel, or switch either one to manual.
-- **Sleep timer.** Press Play and after 15 minutes, or any time from 5 minutes to 2 hours, your players pause and the screen turns off.
+- **Sleep timer.** Press Play and after 15 minutes, or any time from 5 minutes to 2 hours, your players stop.
 - **Always there.** Starts at login, lives in the menu bar, no Dock icon.
 - **Nothing leaves your Mac.** No network code, no account, no analytics.
 
@@ -86,7 +86,7 @@ Set the levels in the room where you will use them. The triangle under each slid
 
 **Schedule.** By default the mode turns off at 8:00 and turns on only by hand. Both are set at the bottom of the panel. If the Mac was asleep at that time, the change happens when it wakes up. Turning the mode on or off by hand works as usual until the next scheduled time.
 
-**Sleep timer.** Set the minutes with the slider at the bottom of the panel and press Play. The slider turns into a progress bar, and Stop cancels the timer. When the time runs out, playback pauses and the screen turns off, even if another app keeps it awake. It works with the mode on or off. macOS lets an app pause only the current player, the one the Play key controls, including a video in a browser. Music, TV, Spotify, QuickTime Player and VLC are also paused when they are not the current one: the first time, macOS asks to let Night Mode control each of them. If two browsers or tabs play at once, only the current one pauses.
+**Sleep timer.** Set the minutes with the slider at the bottom of the panel and press Play. The slider turns into a progress bar, and Stop cancels the timer. When the time runs out, playback pauses, and for a few seconds Night Mode repeats the command so nothing starts again. It works with the mode on or off. macOS lets an app pause only the current player, the one the Play key controls, including a video in a browser. Music, TV, Spotify, QuickTime Player and VLC are also paused when they are not the current one: the first time, macOS asks to let Night Mode control each of them. If two browsers or tabs play at once, only the current one pauses.
 
 The big button turns the mode off. From the night range it restores the brightness you had before. If you have already moved up into the system range, the brightness stays where it is.
 
@@ -170,7 +170,7 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Night Mode is an independe
 - **Уровни при включении:** экран −50%, клавиатура −90%. Метки под бегунками можно перетащить.
 - **Единая шкала яркости:** при включенном режиме F1 с системного минимума уходит ниже него, а F2 возвращается обратно и дальше. Нужно разрешение «Универсальный доступ», панель его просит.
 - **Расписание:** само выключается в 8:00, вечером может само включаться. Время задается в панели, любой из двух пунктов можно оставить ручным.
-- **Таймер сна:** нажмите Play, и через 15 минут музыка и видео встанут на паузу, а экран погаснет. Время меняется бегунком, от 5 минут до 2 часов.
+- **Таймер сна:** нажмите Play, и через 15 минут музыка и видео остановятся. Время меняется бегунком, от 5 минут до 2 часов.
 - **Всегда под рукой:** запускается при входе в систему, живет в верхнем меню, значка в Dock нет.
 - **Без сети:** ни учетной записи, ни аналитики.
 
