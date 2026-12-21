@@ -31,7 +31,8 @@ struct PanelView: View {
                                  setLevel: night.setKeyboardLevel, setSystem: night.setKeyboardSystem),
             turnOn: ScheduleRow(title: "Turn on", isScheduled: $schedule.turnsOn, minutes: $schedule.onMinutes),
             turnOff: ScheduleRow(title: "Turn off", isScheduled: $schedule.turnsOff, minutes: $schedule.offMinutes),
-            pause: PauseRow(isOn: $players.isOn, minutes: $players.minutes, status: players.statusText),
+            pause: PauseRow(minutes: $players.minutes, status: players.statusText, progress: players.progress,
+                            isRunning: players.isRunning, start: players.start, stop: players.stop),
             keysActive: keys.isActive, allowKeys: keys.requestAccess)
     }
 }
@@ -135,11 +136,14 @@ struct ScheduleRow: View {
     }
 }
 
-// Пауза плееров: выключатель запускает отсчет, бегунок задает минуты.
+// Пауза плееров и гашение экрана. До запуска дорожка — бегунок с минутами, во время отсчета — прогресс.
 struct PauseRow: View {
-    @Binding var isOn: Bool
     @Binding var minutes: Int
     let status: (Date) -> String
+    let progress: (Date) -> Double?
+    let isRunning: Bool
+    let start: () -> Void
+    let stop: () -> Void
 
     private static let thumb: CGFloat = 20
 
@@ -155,56 +159,73 @@ struct PauseRow: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Text("Pause players in")
-                    .font(.system(size: 13, weight: .medium))
-                Spacer()
-                // Остаток обновляется сам, пока панель открыта.
-                TimelineView(.periodic(from: .now, by: 1)) { context in
+        // Раз в секунду: остаток и прогресс идут сами, пока панель открыта.
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("Players and screen off")
+                        .font(.system(size: 13, weight: .medium))
+                    Spacer()
                     Text(status(context.date))
                         .font(.system(size: 13).monospacedDigit())
                         .foregroundStyle(.secondary)
+                    button
                 }
-                Toggle("Pause players", isOn: $isOn)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .labelsHidden()
-                    .tint(.indigo)
+                track(progress(context.date))
             }
-            GeometryReader { geo in
-                let span = geo.size.width - PauseRow.thumb
-                let x = PauseRow.thumb / 2 + span * position
-                ZStack(alignment: .topLeading) {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.14))
-                        .frame(height: 6)
-                        .padding(.horizontal, PauseRow.thumb / 2)
-                        .offset(y: 8)
-                    Capsule()
-                        .fill(isOn ? Color.indigo : Color.secondary)
-                        .frame(width: max(x - PauseRow.thumb / 2, 0), height: 6)
-                        .offset(x: PauseRow.thumb / 2, y: 8)
+        }
+    }
+
+    private var button: some View {
+        Button(action: isRunning ? stop : start) {
+            Image(systemName: isRunning ? "stop.fill" : "play.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(isRunning ? Color.white : Color.primary)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(isRunning ? Color.indigo : Color.primary.opacity(0.1)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressStyle())
+        .help(isRunning ? "Stop the timer" : "Start the timer: pauses all players, then turns the screen off")
+        .accessibilityLabel(isRunning ? "Stop the timer" : "Start the timer")
+    }
+
+    private func track(_ progress: Double?) -> some View {
+        GeometryReader { geo in
+            let inset = PauseRow.thumb / 2
+            let span = geo.size.width - PauseRow.thumb
+            ZStack(alignment: .topLeading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(width: span, height: 6)
+                    .offset(x: inset, y: 8)
+                Capsule()
+                    .fill(progress == nil ? Color.secondary : Color.indigo)
+                    .frame(width: span * (progress ?? position), height: 6)
+                    .offset(x: inset, y: 8)
+                if progress == nil {
                     Circle()
                         .fill(Color.white)
                         .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
                         .frame(width: PauseRow.thumb, height: PauseRow.thumb)
-                        .position(x: x, y: 11)
+                        .position(x: inset + span * position, y: 11)
                 }
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged {
-                    apply(Double(($0.location.x - PauseRow.thumb / 2) / span))
-                })
             }
-            .frame(height: 22)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Pause players in")
-            .accessibilityValue("\(minutes) minutes")
-            .accessibilityAdjustableAction { direction in
-                let range = PlayerPause.range
-                let next = minutes + (direction == .increment ? 1 : -1) * PlayerPause.step
-                minutes = min(max(next, range.lowerBound), range.upperBound)
-            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged {
+                apply(Double(($0.location.x - inset) / span))
+            })
+            .allowsHitTesting(progress == nil)
+        }
+        .frame(height: 22)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(progress == nil ? "Minutes until players and screen turn off" : "Timer progress")
+        .accessibilityValue(progress.map { "\(Int($0 * 100))%" } ?? "\(minutes) minutes")
+        .accessibilityAdjustableAction { direction in
+            guard progress == nil else { return }
+            let range = PlayerPause.range
+            let next = minutes + (direction == .increment ? 1 : -1) * PlayerPause.step
+            minutes = min(max(next, range.lowerBound), range.upperBound)
         }
     }
 }

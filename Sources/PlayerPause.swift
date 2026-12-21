@@ -2,31 +2,28 @@ import AppKit
 import Combine
 import os
 
-// Пауза всех плееров через заданное время: заснули под музыку или видео, дальше тишина.
-// Срабатывает один раз, после этого выключатель гаснет сам.
+// Пауза всех плееров и гашение экрана через заданное время: заснули под музыку или видео, дальше тишина
+// и темнота. Срабатывает один раз.
 final class PlayerPause: ObservableObject {
     static let range = 5...120
     static let step = 5
+    private static let lateLimit: TimeInterval = 30
     private static let log = Logger(subsystem: "io.github.donsamoylov.nightmode", category: "players")
 
-    // Новое время при включенном отсчете считаем заново, от этой минуты.
     @Published var minutes: Int {
-        didSet {
-            guard minutes != oldValue else { return }
-            defaults.set(minutes, forKey: "pauseMinutes")
-            if deadline != nil { arm() }
-        }
+        didSet { defaults.set(minutes, forKey: "pauseMinutes") }
     }
     @Published private(set) var deadline: Date?
 
     private let defaults: UserDefaults
     private let now: () -> Date
-    private let pause: () -> Void
+    private let pause: (Bool) -> Void
     private let prepare: () -> Void
     private var timer: Timer?
+    private var duration: TimeInterval = 1
 
     init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init,
-         prepare: @escaping () -> Void = Players.requestAccess, pause: @escaping () -> Void = Players.pauseAll) {
+         prepare: @escaping () -> Void = Players.requestAccess, pause: @escaping (Bool) -> Void = Players.pauseAll(screenOff:)) {
         self.defaults = defaults
         self.now = now
         self.prepare = prepare
@@ -41,46 +38,53 @@ final class PlayerPause: ObservableObject {
         }
     }
 
-    var isOn: Bool {
-        get { deadline != nil }
-        set {
-            guard newValue != isOn else { return }
-            if newValue {
-                arm()
-                prepare()
-            } else {
-                disarm()
-            }
-        }
+    var isRunning: Bool { deadline != nil }
+
+    func start() {
+        guard !isRunning else { return }
+        arm()
+        prepare()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        deadline = nil
     }
 
     // Таймер во сне не идет, поэтому после пробуждения проверяем и его.
     func check() {
         guard let deadline, now() >= deadline else { return }
-        disarm()
-        PlayerPause.log.notice("pausing players by timer")
-        pause()
+        // Mac проспал конец отсчета, и его только что разбудили: экран не гасим.
+        let isLate = now().timeIntervalSince(deadline) > PlayerPause.lateLimit
+        stop()
+        PlayerPause.log.notice("pausing players by timer, late: \(isLate)")
+        pause(!isLate)
     }
 
     func statusText(at date: Date) -> String {
-        guard let deadline else { return "\(minutes) min" }
-        return "\(max(Int((deadline.timeIntervalSince(date) / 60).rounded(.up)), 1)) min left"
+        guard let left = secondsLeft(at: date) else { return "\(minutes) min" }
+        let seconds = Int(left.rounded(.up))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    // Доля прошедшего времени, пока идет отсчет.
+    func progress(at date: Date) -> Double? {
+        secondsLeft(at: date).map { 1 - $0 / duration }
+    }
+
+    private func secondsLeft(at date: Date) -> TimeInterval? {
+        deadline.map { min(max($0.timeIntervalSince(date), 0), duration) }
     }
 
     private func arm() {
         timer?.invalidate()
-        let interval = TimeInterval(minutes * 60)
-        deadline = now().addingTimeInterval(interval)
-        let t = Timer(timeInterval: interval + 0.1, repeats: false) { [weak self] _ in self?.check() }
+        duration = TimeInterval(minutes * 60)
+        deadline = now().addingTimeInterval(duration)
+        let t = Timer(timeInterval: duration + 0.1, repeats: false) { [weak self] _ in self?.check() }
         t.tolerance = 1
         RunLoop.main.add(t, forMode: .common)
         timer = t
-    }
-
-    private func disarm() {
-        timer?.invalidate()
-        timer = nil
-        deadline = nil
     }
 }
 
@@ -103,12 +107,17 @@ enum Players {
         scripts.keys.filter { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }.sorted()
     }
 
-    static func pauseAll() {
+    static func pauseAll(screenOff: Bool) {
         let targets = running
         // Не в главном потоке: зависший плеер не должен остановить удержание яркости.
         queue.async {
             for id in targets where access(to: id, ask: false) == noErr { run(id) }
             sendPause()
+            guard screenOff else { return }
+            // Плееру нужно время остановиться. pmset гасит экран, даже если его удерживает другая программа.
+            Thread.sleep(forTimeInterval: 1)
+            let status = launch("/usr/bin/pmset", ["displaysleepnow"])
+            log.notice("screen off: \(status)")
         }
     }
 
@@ -131,18 +140,24 @@ enum Players {
     private static func run(_ id: String) {
         guard let command = scripts[id] else { return }
         let source = "with timeout of 5 seconds\ntell application id \"\(id)\"\n\(command)\nend tell\nend timeout"
+        let status = launch("/usr/bin/osascript", ["-e", source])
+        log.notice("\(id, privacy: .public): script exit \(status)")
+    }
+
+    private static func launch(_ path: String, _ arguments: [String]) -> Int32 {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", source]
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
-            process.waitUntilExit()
-            log.notice("\(id, privacy: .public): script exit \(process.terminationStatus)")
         } catch {
-            log.error("osascript: \(error.localizedDescription, privacy: .public)")
+            log.error("\(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return -1
         }
+        process.waitUntilExit()
+        return process.terminationStatus
     }
 
     // Именно «пауза», а не переключатель: стоящий плеер она не запустит.
